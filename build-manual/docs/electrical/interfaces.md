@@ -13,6 +13,12 @@ I'm using a **GM E38 ECM** with the Jaguar wiring and electronics.
 
 On the donor harness, the orange/black wire at E38 pin 1 normally goes to the park switch. I grounded it during the test. The installed wiring will use a Park/Neutral switch to ground the input only in Park or Neutral. The E38 connector designation and exact CAN payload still need to be recorded.
 
+## Jaguar ignition relay R116
+
+I got the ignition working by grounding **C1E121B-87 on the body harness side** of the Jaguar ECM connector and switching R116 on the positive side.
+
+The white positive wire at R116 originally went straight to constant 12 V. I disconnected it from that feed and tied it into **C1E121B-50** with a tee so the Jaguar ECM still gets the same power signal.
+
 ## Accelerator pedal wiring
 
 The Jaguar accelerator pedal worked with the GM E38 in my test. This is the wire color map from my wiring notes for the 2015 F-Type and 2007 Yukon Denali donor harness.

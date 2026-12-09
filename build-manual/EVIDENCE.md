@@ -15,6 +15,7 @@ Builder-specified configuration is authoritative. Mark an assertion **UNCONFIRME
 | E-009 | CONFIGURATION | Original L92 heads, pistons, rods, crankshaft, intake, throttle body, injectors and coils | As specified in build interview |
 | E-010 | CONFIGURATION | RHP Truck Plus cam and supplied valve springs; replaced timing set; generic Michigan Motorsports VVT delete; lifters unknown | Lifters not specified |
 | E-011 | CONFIGURATION | Corvette pump and balancer; Jaguar alternator/ICT adapter; factory Denali A/C compressor with ICT bracket; G8 PS pump/ICT bracket; Jaguar reservoir and modified -6 AN pressure line | High-pressure steering connection requires a safety test |
+| E-012 | TESTED | Ignition worked with [R116 wired for positive switching](docs/electrical/interfaces.md#jaguar-ignition-relay-r116) | Builder report, 2026-12-08. C1E121B-87 grounded on the body side. The tee at C1E121B-50 retained the Jaguar ECM power signal. |
 
 ## Required test entry
 

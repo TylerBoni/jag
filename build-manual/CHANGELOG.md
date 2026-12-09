@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08
+
+- Recorded the working Jaguar ignition wiring, including the body-side ground and the change from constant to switched 12 V at R116.
+
 ## 2026-11-24
 
 - Documented the E38 pin 1 park-switch input, starter relay test, and planned Park/Neutral switch wiring.

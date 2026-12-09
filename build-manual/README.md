@@ -27,6 +27,7 @@ This repository also contains the tools I've used for reverse engineering:
 
 ## What I've tested
 
+- The ignition works with [R116 switched on the positive side](docs/electrical/interfaces.md#jaguar-ignition-relay-r116) and C1E121B-87 grounded on the body harness.
 - The Jaguar accelerator pedal works with the GM E38.
 - I measured approximately **20 psi oil pressure** while cranking with the spark plugs removed.
 - Grounding the orange/black park-switch wire at E38 pin 1 enabled the starter relay during the crank-request test. I’ll wire that input to a Park/Neutral switch for the installed starter interlock.
