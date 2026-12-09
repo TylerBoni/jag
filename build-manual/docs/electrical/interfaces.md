@@ -11,7 +11,7 @@ I'm using a **GM E38 ECM** with the Jaguar wiring and electronics.
 | Park/Neutral input | Grounding the orange/black wire at GM E38 pin 1 enabled starter relay operation during the crank-request test |
 | Fuel pump bench | Measured 57.9 psi using the donor fuel-pump control setup |
 
-On the donor harness, the orange/black wire at E38 pin 1 normally goes to the park switch. I grounded it during the test. The installed wiring will use a Park/Neutral switch to ground the input only in Park or Neutral. The E38 connector designation and exact CAN payload still need to be recorded.
+On the donor harness, the orange/black wire at E38 pin 1 normally goes to the park switch. I grounded it during the test. The GM input needs ground in Park or Neutral. I suspect the Jaguar signal works the other way around, but I haven’t verified its polarity or whether it supplies voltage when ungrounded. Before connecting it to the E38, I need to check the Jaguar signal in Park, Neutral, Reverse and Drive with cranking disabled. The finished interface must ground the GM input only in Park or Neutral. The E38 connector designation and exact CAN payload still need to be recorded.
 
 ## Jaguar ignition relay R116
 
