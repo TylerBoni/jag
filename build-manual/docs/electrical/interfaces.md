@@ -15,6 +15,8 @@ On the donor harness, the orange/black wire at E38 pin 1 normally goes to the pa
 
 ## Jaguar ignition relay R116
 
+On my 2015 F-Type, R116 is the gray relay. The other relays around it are black.
+
 I got the ignition working by grounding **C1E121B-87 on the body harness side** of the Jaguar ECM connector and switching R116 on the positive side.
 
 The white positive wire at R116 originally went straight to constant 12 V. I disconnected it from that feed and tied it into **C1E121B-50** with a tee so the Jaguar ECM still gets the same power signal.
