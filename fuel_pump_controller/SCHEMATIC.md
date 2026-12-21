@@ -23,12 +23,12 @@ Sensor SIG (green/white, pin 2) ------------- Nano A0
                             |
                            GND
 
-E38 pump enable ---- Protected 12 V-to-5 V input ---- Nano D2
+E38 pump enable ---- Existing upstream fuel-pump interlock
+E38 fan request ---- Protected logic-level input ---- Nano D2
 
 Nano D9 ---- Verified FPDM electrical interface ---- FPDM PWM command
 
-Nano D3 TX -------- Gauge/controller RX
-Nano GND ---------- Gauge/controller GND
+Nano D3 ---- Matched fan PWM driver ---- Former info wire ---- Jaguar fan control input
 
 Nano USB ---------- USB host (115200 baud, JSON Lines)
 ```
@@ -40,16 +40,19 @@ Nano USB ---------- USB host (115200 baud, JSON Lines)
 | `5V` | Sensor VREFA pin 3 | Brown/blue wire; use a clean regulated 5 V supply |
 | `GND` | Sensor RTN pin 1 | White/violet wire; common sensor and controller ground |
 | `A0` | Sensor SIG pin 2 | Green/white wire; add 100 kΩ pull-down to GND |
-| `D2` | E38 pump enable | Active HIGH; requires automotive input protection; currently bypassed in firmware |
-| `D3` | Gauge serial RX | 38400 baud, 5 V TTL JSON Lines output |
-| `D4` | Reserved serial RX | Leave disconnected |
+| `D2` | Conditioned E38 fan request | Active LOW with internal pull-up by default |
+| `D3` | Jaguar fan control via the former info wire | Timer2 PWM at 140.13 Hz on a 16 MHz Nano |
 | `D9` | FPDM PWM command | 150 Hz; electrical interface must be verified |
 | `USB` | Host computer | 115200 baud JSON Lines output |
 
 ## Serial telemetry
 
+USB carries the JSON Lines telemetry. `fanDuty` is requested active duty in percent.
+`pumpEnabled` reports software permission to drive the pump. The Nano cannot read
+the state of the upstream E38 pump interlock.
+
 ```json
-{"type":"telemetry","millis":1250,"adc":180.2,"adcRawMin":179,"adcRawMax":181,"adcValidMin":8,"adcValidMax":600,"sensorVolts":0.881,"vccVoltsApprox":5.002,"pressurePsi":29.6,"sensorValid":true,"sensorFault":"none","d2Raw":false,"pumpEnabled":true,"e38Bypassed":true,"fpdmMax":10,"overpressureLatched":false,"pressureBuildFault":false,"fpdmDuty":8.1,"pidKp":1.500,"pidKi":0.250,"pidKd":0.000,"fpdmRiseRate":12.5,"pidP":42.60,"pidI":0.50,"pidD":0.00,"pidOutput":10.00}
+{"type":"telemetry","millis":1012,"adc":438,"adcRawMin":438,"adcRawMax":438,"adcValidMin":8,"adcValidMax":600,"sensorVolts":2.141,"vccVoltsApprox":5.001,"pressurePsi":60.5,"sensorValid":true,"sensorFault":"none","d2Raw":false,"fanEnabled":true,"fanDuty":90,"pumpEnabled":true,"fpdmMax":50,"overpressureLatched":false,"pressureBuildFault":false,"fpdmDuty":5,"pidKp":1.5,"pidKi":0.25,"pidKd":0,"fpdmRiseRate":12.5,"pidP":-3.78,"pidI":8.78,"pidD":0,"pidOutput":5}
 ```
 
 For sensor troubleshooting:
@@ -62,7 +65,7 @@ For sensor troubleshooting:
 
 ## Serial FPDM limit
 
-The controller starts with the pump commanded off. In the USB serial monitor at 115200 baud, send one digit to set the maximum FPDM duty:
+The controller initially sends the pump-off command. After startup the pressure loop runs with a 50% duty limit. In the USB serial monitor at 115200 baud, send one digit to set the maximum FPDM duty:
 
 - `0`: off
 - `1`: 10%
@@ -72,6 +75,21 @@ The controller starts with the pump commanded off. In the USB serial monitor at 
 - `5`: 50%
 
 Line endings are ignored. The automatic pressure controller remains active and will ramp only as high as the selected limit.
+
+## Fan command
+
+With the default settings, D2 open or HIGH requests 9% on D3. Pulling the protected
+D2 input LOW requests 90%. These are the zero-demand and maximum commands inferred
+from the Jaguar calibration. D3 continues sending PWM in both states. D9 uses its
+own timer at 150 Hz, and its pressure loop and fault handling operate independently.
+
+The defaults assume a ground-switched request at D2 and active-high pulses at D3.
+If the input conditioner produces active HIGH, set `FAN_ENABLE_LEVEL` to `HIGH`
+and provide a defined LOW when idle. Scope the original Jaguar line with the fan
+module connected to establish voltage, frequency and active polarity. Match the
+output driver and set `FAN_PWM_ACTIVE_LEVEL` for the pulse required on the **Nano side**
+of that driver. Disconnect the former gauge input and isolate the Jaguar ECM fan
+output before connecting the new driver.
 
 ## Pressure PID
 
@@ -97,11 +115,10 @@ disabled, a fault occurs, or the operator changes `fpdmMax`.
 
 ## Safety notes
 
-- Set `BYPASS_E38_ENABLE` to `false` before relying on the E38 enable input. While it is `true`, valid pressure input can run the pump without an E38 signal.
+- The external E38 interlock must stop the pump independently of the Nano. D2 now controls only the radiator fan.
 - Do not connect vehicle 12 V directly to any Nano pin.
 - Do not power the Nano directly from unprotected vehicle 12 V.
 - Verify whether the FPDM command requires 5 V logic, open-drain drive, inversion, or a 12 V interface before connecting D9.
-- Use a level shifter or divider from D3 when the receiving gauge uses 3.3 V logic.
 - The 100 kΩ A0 pull-down makes a disconnected pressure-sensor signal fail low.
 - Use a mechanical fuel-pressure relief device; software shutdown is not overpressure protection by itself.
 

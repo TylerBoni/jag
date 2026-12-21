@@ -3,16 +3,16 @@
  * Arduino Nano / ATmega328P
  *
  * A0 = Jaguar low-pressure fuel sensor
- * D2 = E38 fuel pump enable (active HIGH)
- * D3 = Gauge serial TX (5V TTL, 38400 baud)
- * D4 = Gauge serial RX (reserved by SoftwareSerial)
- * D9 = Jaguar FPDM PWM command
+ * D2 = conditioned E38 fan request (active LOW by default)
+ * D3 = Jaguar fan command via matched output driver (Timer2 / OC2B)
+ * D9 = Jaguar FPDM PWM command (Timer1 / OC1A)
+ * The upstream hardware interlock controls fuel-pump power independently.
  *
  * IMPORTANT:
+ * Confirm fan command voltage and polarity on the car before connection.
  * FPDM frequency/electrical interface still needs verification.
  */
 
-#include <SoftwareSerial.h>
 #include <avr/wdt.h>
 
 // Capture the reset cause and stop a previously enabled watchdog before setup().
@@ -27,17 +27,25 @@ void captureResetFlags()
 }
 
 const byte PRESSURE_PIN = A0;
-const byte ENABLE_PIN   = 2;
-const byte GAUGE_TX_PIN = 3;
-const byte GAUGE_RX_PIN = 4;
+const byte FAN_ENABLE_PIN = 2;
+const byte FAN_PWM_PIN = 3;
 const byte FPDM_PIN     = 9;
 
 const unsigned long USB_BAUD = 115200;
-const unsigned long GAUGE_BAUD = 38400;
 const uint16_t FPDM_PWM_TOP = (F_CPU / (8UL * 150UL)) - 1;
 
-// Set false when the E38 enable signal is connected.
-const bool BYPASS_E38_ENABLE = true;
+// Set HIGH for an active-high conditioned input with an external pull-down.
+const byte FAN_ENABLE_LEVEL = LOW;
+// Select LOW if the matched output driver needs a low pulse on D3 for active time.
+const byte FAN_PWM_ACTIVE_LEVEL = HIGH;
+const byte FAN_NO_DEMAND_PERCENT = 9;
+const byte FAN_REQUEST_PERCENT = 90;
+// Phase-correct PWM: F_CPU / (2 * 256 * TOP). At 16 MHz, TOP 223 gives 140.13 Hz.
+constexpr unsigned long FAN_TIMER_DIVISOR = 2UL * 256UL * 140UL;
+constexpr unsigned long FAN_PWM_TOP = (F_CPU + FAN_TIMER_DIVISOR / 2) / FAN_TIMER_DIVISOR;
+static_assert(FAN_PWM_TOP >= 2 && FAN_PWM_TOP <= 255, "Fan PWM TOP must fit Timer2");
+static_assert(FAN_NO_DEMAND_PERCENT > 0 && FAN_NO_DEMAND_PERCENT < FAN_REQUEST_PERCENT &&
+              FAN_REQUEST_PERCENT < 100, "Fan duty settings must be ordered and inside 0-100%");
 
 // Current Jaguar command assumptions
 const float FPDM_OFF = 75.0;
@@ -82,11 +90,33 @@ float pidPreviousError = 0.0;
 float pidPreviousMeasurement = 0.0;
 bool pidInitialized = false;
 
-SoftwareSerial gaugeSerial(GAUGE_RX_PIN, GAUGE_TX_PIN);
+byte fanInputLevel = HIGH;
 
-bool isPumpEnabled()
+byte fanDutyPercent()
 {
-  return BYPASS_E38_ENABLE || digitalRead(ENABLE_PIN) == HIGH;
+  return fanInputLevel == FAN_ENABLE_LEVEL ? FAN_REQUEST_PERCENT : FAN_NO_DEMAND_PERCENT;
+}
+
+void updateFanCommand()
+{
+  fanInputLevel = digitalRead(FAN_ENABLE_PIN);
+  OCR2B = (FAN_PWM_TOP * fanDutyPercent() + 50) / 100;
+}
+
+void setupFanPWM()
+{
+  pinMode(FAN_ENABLE_PIN, FAN_ENABLE_LEVEL == LOW ? INPUT_PULLUP : INPUT);
+
+  // Load TOP and duty in normal mode before enabling buffered phase-correct PWM.
+  TCCR2B = 0;
+  TCCR2A = 0;
+  TCNT2 = 0;
+  OCR2A = FAN_PWM_TOP;
+  updateFanCommand();
+  pinMode(FAN_PWM_PIN, OUTPUT);
+  const byte polarity = FAN_PWM_ACTIVE_LEVEL == LOW ? _BV(COM2B0) : 0;
+  TCCR2A = _BV(COM2B1) | polarity | _BV(WGM20);
+  TCCR2B = _BV(WGM22) | _BV(CS22) | _BV(CS21);
 }
 
 // --------------------------------------------------
@@ -284,7 +314,7 @@ void updateFuelPressure()
 
 void updatePumpControl()
 {
-  if (!isPumpEnabled() || fpdmMax == 0.0)
+  if (fpdmMax == 0.0)
   {
     setFPDM(FPDM_OFF);
     resetPID();
@@ -450,11 +480,15 @@ void writeTelemetry(Print &output)
 
   output.print(F("\""));
   output.print(F(",\"d2Raw\":"));
-  output.print(digitalRead(ENABLE_PIN) == HIGH ? F("true") : F("false"));
+  output.print(fanInputLevel == HIGH ? F("true") : F("false"));
+  output.print(F(",\"fanEnabled\":"));
+  output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
+  output.print(F(",\"fanDuty\":"));
+  output.print(fanDutyPercent());
   output.print(F(",\"pumpEnabled\":"));
-  output.print(isPumpEnabled() ? F("true") : F("false"));
-  output.print(F(",\"e38Bypassed\":"));
-  output.print(BYPASS_E38_ENABLE ? F("true") : F("false"));
+  // Software permission only; the Nano cannot sense the upstream hardware interlock.
+  output.print(fpdmMax > 0 && pressureSensorValid && !overpressureLatched &&
+               !pressureBuildFaultLatched ? F("true") : F("false"));
   output.print(F(",\"fpdmMax\":"));
   output.print(fpdmMax, 0);
   output.print(F(",\"overpressureLatched\":"));
@@ -489,24 +523,23 @@ void writeTelemetry(Print &output)
 void setup()
 {
   pinMode(PRESSURE_PIN, INPUT);
-  pinMode(ENABLE_PIN, INPUT);
   pinMode(FPDM_PIN, OUTPUT);
 
   setupFPDMPWM();
 
   // Start with pump commanded OFF
   setFPDM(FPDM_OFF);
+  setupFanPWM();
 
   Serial.begin(USB_BAUD);
-  gaugeSerial.begin(GAUGE_BAUD);
 
   delay(500);
 
   Serial.println(
     F("{\"type\":\"status\",\"status\":\"ready\","
       "\"control\":\"auto\",\"targetPsi\":58.0,\"hardLimitPsi\":70.0,"
-      "\"fpdmMax\":0,\"fpdmCommand\":\"0-5\","
-      "\"usbBaud\":115200,\"gaugeBaud\":38400,\"gaugeTxPin\":3}")
+      "\"fpdmMax\":50,\"fpdmCommand\":\"0-5\","
+      "\"usbBaud\":115200,\"fanEnablePin\":2,\"fanPwmPin\":3}")
   );
 
   // Reboot if the main loop stops completing for two seconds.
@@ -521,6 +554,7 @@ void setup()
 
 void loop()
 {
+  updateFanCommand();
   handleSerialInput();
   updateSupplyVoltage();
   updateFuelPressure();
@@ -538,7 +572,6 @@ void loop()
     lastPrint = millis();
 
     writeTelemetry(Serial);
-    writeTelemetry(gaugeSerial);
   }
 
   wdt_reset();
