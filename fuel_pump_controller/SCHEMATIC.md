@@ -78,12 +78,13 @@ Line endings are ignored. The automatic pressure controller remains active and w
 
 ## Fan command
 
-With the default settings, D2 open or HIGH requests 9% on D3. Pulling the protected
-D2 input LOW requests 90%. These are the zero-demand and maximum commands inferred
+With the default settings, D2 open or HIGH gives 9% LOW time on D3 (91% HIGH).
+Pulling the protected D2 input LOW gives 90% LOW time (10% HIGH).
+These are the zero-demand and maximum commands inferred
 from the Jaguar calibration. D3 continues sending PWM in both states. D9 uses its
 own timer at 150 Hz, and its pressure loop and fault handling operate independently.
 
-The defaults assume a ground-switched request at D2 and active-high pulses at D3.
+The defaults assume a ground-switched request at D2 and active-low pulses at D3.
 If the input conditioner produces active HIGH, set `FAN_ENABLE_LEVEL` to `HIGH`
 and provide a defined LOW when idle. Scope the original Jaguar line with the fan
 module connected to establish voltage, frequency and active polarity. Match the

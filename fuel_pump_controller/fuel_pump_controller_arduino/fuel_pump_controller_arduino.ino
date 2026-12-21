@@ -36,8 +36,8 @@ const uint16_t FPDM_PWM_TOP = (F_CPU / (8UL * 150UL)) - 1;
 
 // Set HIGH for an active-high conditioned input with an external pull-down.
 const byte FAN_ENABLE_LEVEL = LOW;
-// Select LOW if the matched output driver needs a low pulse on D3 for active time.
-const byte FAN_PWM_ACTIVE_LEVEL = HIGH;
+// Requested duty is the fraction of each cycle that D3 drives LOW.
+const byte FAN_PWM_ACTIVE_LEVEL = LOW;
 const byte FAN_NO_DEMAND_PERCENT = 9;
 const byte FAN_REQUEST_PERCENT = 90;
 // Phase-correct PWM: F_CPU / (2 * 256 * TOP). At 16 MHz, TOP 223 gives 140.13 Hz.
