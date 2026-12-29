@@ -39,9 +39,8 @@ const byte FAN_ENABLE_LEVEL = LOW;
 // FAN TEST: D2 is telemetry only. D3 HIGH pulls the fan line LOW.
 // Timer2 phase-correct mode 5. Duty is D3 high time (white/blue LOW).
 static_assert(F_CPU == 16000000UL, "Sweep requires 16 MHz Nano");
-// Fixed comparison: 16 MHz / (2 * 256 * 223) = 140.13 Hz.
-constexpr byte FAN_TOP = 223;
-byte fanPercent = 91; // Manual D3 high time, collector LOW.
+uint16_t fanHz = 0;
+constexpr byte fanPercent = 91;
 
 // Current Jaguar command assumptions
 const float FPDM_OFF = 75.0;
@@ -86,21 +85,31 @@ float pidPreviousError = 0.0;
 float pidPreviousMeasurement = 0.0;
 bool pidInitialized = false;
 
-byte fanTarget = 91;
-bool fanPaused = false;
-unsigned long pauseStart = 0;
+
 byte fanInputLevel = HIGH;
 
 void updateFanCommand()
 {
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
-  if (!fanPaused || millis() - pauseStart < 1000UL) return;
-  fanPercent = fanTarget;
-  OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
-  TCCR2A |= _BV(COM2B1);
-  fanPaused = false;
-  Serial.print(F("FAN "));
-  Serial.println(fanPercent);
+}
+
+void setFanHz(uint16_t hz)
+{
+  if (hz == fanHz || hz < 50 || hz > 500) return;
+  // Mode 5, smallest prescaler with rounded TOP <= 255.
+  const byte cs = hz >= 490 ? 4 : hz >= 245 ? 5 : hz >= 123 ? 6 : 7;
+  const uint16_t scale = cs == 4 ? 64 : cs == 5 ? 128 : cs == 6 ? 256 : 1024;
+  const unsigned long div = 2UL * scale * hz;
+  const byte top = (F_CPU + div / 2) / div;
+  const byte compare = (top * fanPercent + 50U) / 100U;
+  TCCR2B = 0;
+  TCCR2A = 0;
+  TCNT2 = 0;
+  OCR2A = top;
+  OCR2B = compare;
+  TCCR2A = _BV(COM2B1) | _BV(WGM20);
+  TCCR2B = _BV(WGM22) | cs;
+  fanHz = hz;
 }
 
 void setupFanPWM()
@@ -109,11 +118,7 @@ void setupFanPWM()
   TCCR2B = 0;
   TCCR2A = 0;
   pinMode(FAN_PWM_PIN, OUTPUT);
-  TCNT2 = 0;
-  OCR2A = FAN_TOP;
-  OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
-  TCCR2A = _BV(COM2B1) | _BV(WGM20);
-  TCCR2B = _BV(WGM22) | _BV(CS22) | _BV(CS21);
+  setFanHz(140);
 }
 
 // --------------------------------------------------
@@ -204,35 +209,25 @@ float updatePID(
 void handleSerialInput()
 {
   // Test mode: only complete fan lines. No pump commands.
-  static byte digits = 0, value = 0;
+  static byte digits = 0;
+  static uint16_t value = 0;
   static bool invalid = false;
   for (byte budget = 16; budget && Serial.available(); --budget)
   {
     int c = Serial.read();
     if (c == '\r' || c == '\n')
     {
-      if (!invalid && digits == 2 && value >= 10 && value <= 91)
+      if (!invalid && digits >= 2 && value >= 50 && value <= 500)
       {
-        fanTarget = value;
-        if (!fanPaused && fanTarget == fanPercent)
-        {
-          Serial.print(F("FAN "));
-          Serial.println(fanPercent);
-        }
-        else
-        {
-          // Disconnect OC2B; D3 low releases the 2N2222. Timer1 stays live.
-          PORTD &= ~_BV(PD3);
-          TCCR2A &= ~_BV(COM2B1);
-          fanPaused = true;
-          pauseStart = millis();
-        }
+        setFanHz(value);
+        Serial.print(F("HZ "));
+        Serial.println(fanHz);
       }
-      else if (digits || invalid) Serial.println(F("Enter 10-91"));
+      else if (digits || invalid) Serial.println(F("Enter 50-500 Hz"));
       digits = value = 0;
       invalid = false;
     }
-    else if (digits < 2 && c >= '0' && c <= '9')
+    else if (digits < 3 && c >= '0' && c <= '9')
     {
       value = value * 10 + c - '0';
       ++digits;
@@ -491,10 +486,10 @@ void writeTelemetry(Print &output)
   output.print(fanInputLevel == HIGH ? F("true") : F("false"));
   output.print(F(",\"fanEnabled\":"));
   output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
-  output.print(F(",\"fanManual\":true,\"fanDuty\":"));
-  output.print(fanPaused ? 0 : fanPercent);
+  output.print(F(",\"fanHzManual\":true,\"fanDuty\":"));
+  output.print(fanPercent);
   output.print(F(",\"fanTargetHz\":"));
-  output.print(140);
+  output.print(fanHz);
   output.print(F(",\"pumpEnabled\":"));
   // Software permission only; the Nano cannot sense the upstream hardware interlock.
   output.print(fpdmMax > 0 && pressureSensorValid && !overpressureLatched &&
