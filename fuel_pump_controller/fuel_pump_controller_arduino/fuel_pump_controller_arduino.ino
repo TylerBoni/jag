@@ -40,7 +40,7 @@ const byte FAN_ENABLE_LEVEL = LOW;
 // Timer2 phase-correct mode 5. Duty is D3 high time (white/blue LOW).
 static_assert(F_CPU == 16000000UL, "Sweep requires 16 MHz Nano");
 uint16_t fanHz = 0;
-constexpr byte fanPercent = 91;
+byte fanPercent = 91;
 
 // Current Jaguar command assumptions
 const float FPDM_OFF = 75.0;
@@ -93,15 +93,15 @@ void updateFanCommand()
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
 }
 
-void setFanHz(uint16_t hz)
+void setFanHz(uint16_t hz, byte duty)
 {
-  if (hz == fanHz || hz < 50 || hz > 500) return;
+  if ((hz == fanHz && duty == fanPercent) || duty < 10 || duty > 91 || hz < 50 || hz > 500) return;
   // Mode 5, smallest prescaler with rounded TOP <= 255.
   const byte cs = hz >= 490 ? 4 : hz >= 245 ? 5 : hz >= 123 ? 6 : 7;
   const uint16_t scale = cs == 4 ? 64 : cs == 5 ? 128 : cs == 6 ? 256 : 1024;
   const unsigned long div = 2UL * scale * hz;
   const byte top = (F_CPU + div / 2) / div;
-  const byte compare = (top * fanPercent + 50U) / 100U;
+  const byte compare = (top * duty + 50U) / 100U;
   TCCR2B = 0;
   TCCR2A = 0;
   TCNT2 = 0;
@@ -110,6 +110,7 @@ void setFanHz(uint16_t hz)
   TCCR2A = _BV(COM2B1) | _BV(WGM20);
   TCCR2B = _BV(WGM22) | cs;
   fanHz = hz;
+  fanPercent = duty;
 }
 
 void setupFanPWM()
@@ -118,7 +119,7 @@ void setupFanPWM()
   TCCR2B = 0;
   TCCR2A = 0;
   pinMode(FAN_PWM_PIN, OUTPUT);
-  setFanHz(140);
+  setFanHz(140, 91);
 }
 
 // --------------------------------------------------
@@ -208,26 +209,33 @@ float updatePID(
 
 void handleSerialInput()
 {
-  // Test mode: only complete fan lines. No pump commands.
+  // Accept one complete "Hz duty" pair only. Pump commands disabled.
+  static uint16_t hz = 0, value = 0;
   static byte digits = 0;
-  static uint16_t value = 0;
   static bool invalid = false;
   for (byte budget = 16; budget && Serial.available(); --budget)
   {
     int c = Serial.read();
     if (c == '\r' || c == '\n')
     {
-      if (!invalid && digits >= 2 && value >= 50 && value <= 500)
+      if (!invalid && hz >= 50 && hz <= 500 && digits == 2 && value >= 10 && value <= 91)
       {
-        setFanHz(value);
-        Serial.print(F("HZ "));
-        Serial.println(fanHz);
+        setFanHz(hz, (byte)value);
+        Serial.print(F("PAIR "));
+        Serial.print(fanHz);
+        Serial.print(' ');
+        Serial.println(fanPercent);
       }
-      else if (digits || invalid) Serial.println(F("Enter 50-500 Hz"));
-      digits = value = 0;
+      else if (invalid || digits || hz) Serial.println(F("Enter Hz duty"));
+      hz = value = digits = 0;
       invalid = false;
     }
-    else if (digits < 3 && c >= '0' && c <= '9')
+    else if (c == ' ' && !hz && digits >= 2 && value >= 50 && value <= 500)
+    {
+      hz = value;
+      value = digits = 0;
+    }
+    else if (c >= '0' && c <= '9' && digits < 3)
     {
       value = value * 10 + c - '0';
       ++digits;
@@ -486,7 +494,7 @@ void writeTelemetry(Print &output)
   output.print(fanInputLevel == HIGH ? F("true") : F("false"));
   output.print(F(",\"fanEnabled\":"));
   output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
-  output.print(F(",\"fanHzManual\":true,\"fanDuty\":"));
+  output.print(F(",\"fanPairManual\":true,\"fanDuty\":"));
   output.print(fanPercent);
   output.print(F(",\"fanTargetHz\":"));
   output.print(fanHz);
