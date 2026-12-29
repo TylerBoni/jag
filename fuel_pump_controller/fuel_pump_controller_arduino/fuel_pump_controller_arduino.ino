@@ -86,11 +86,25 @@ float pidPreviousError = 0.0;
 float pidPreviousMeasurement = 0.0;
 bool pidInitialized = false;
 
+byte fanTarget = 91;
+unsigned long lastFanStep = 0;
 byte fanInputLevel = HIGH;
 
 void updateFanCommand()
 {
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
+  // One percentage point per 50 ms, with no blocking or catch-up jumps.
+  const unsigned long now = millis();
+  if (fanPercent == fanTarget || now - lastFanStep < 50UL) return;
+  lastFanStep = now;
+  if (fanPercent < fanTarget) ++fanPercent;
+  else --fanPercent;
+  OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
+  if (fanPercent == fanTarget)
+  {
+    Serial.print(F("FAN "));
+    Serial.println(fanPercent);
+  }
 }
 
 void setupFanPWM()
@@ -203,10 +217,12 @@ void handleSerialInput()
     {
       if (!invalid && digits == 2 && value >= 10 && value <= 91)
       {
-        fanPercent = value;
-        OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
-        Serial.print(F("FAN "));
-        Serial.println(fanPercent);
+        fanTarget = value;
+        if (fanTarget == fanPercent)
+        {
+          Serial.print(F("FAN "));
+          Serial.println(fanPercent);
+        }
       }
       else if (digits || invalid) Serial.println(F("Enter 10-91"));
       digits = value = 0;
