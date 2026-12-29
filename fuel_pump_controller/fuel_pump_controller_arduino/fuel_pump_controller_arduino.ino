@@ -39,7 +39,13 @@ const byte FAN_ENABLE_LEVEL = LOW;
 // FAN TEST: D2 is telemetry only. D3 HIGH pulls the fan line LOW.
 // Timer2 phase-correct mode 5. Duty is D3 high time (white/blue LOW).
 static_assert(F_CPU == 16000000UL, "Sweep requires 16 MHz Nano");
-constexpr uint16_t FAN_TOP = 223; // 16 MHz / (2 * 256 * 223) = 140.13 Hz
+// Target Hz, rounded TOP, Timer2 CS bits (7=/1024, 6=/256, 5=/128).
+struct FanSetting { uint16_t hz; byte top; byte clockBits; };
+const FanSetting fanRates[] = {
+  {100,78,7}, {125,250,6}, {140,223,6}, {150,208,6},
+  {200,156,6}, {250,250,5}, {300,208,5}, {400,156,5}
+};
+byte fanRate = 0;
 const byte fanDutySteps[] = {10, 20, 30, 50, 70, 80, 90};
 byte fanStep = 0;
 unsigned long fanStepStart = 0;
@@ -96,7 +102,18 @@ byte fanDutyPercent()
 
 void applyFanDuty()
 {
-  OCR2B = (FAN_TOP * fanDutyPercent() + 50U) / 100U;
+  OCR2B = (fanRates[fanRate].top * fanDutyPercent() + 50U) / 100U;
+}
+
+void applyFanRate()
+{
+  TCCR2B = 0;
+  TCCR2A = 0;
+  TCNT2 = 0;
+  OCR2A = fanRates[fanRate].top;
+  applyFanDuty();
+  TCCR2A = _BV(COM2B1) | _BV(WGM20);
+  TCCR2B = _BV(WGM22) | fanRates[fanRate].clockBits;
 }
 
 void updateFanCommand()
@@ -107,7 +124,12 @@ void updateFanCommand()
   {
     fanStepStart = now;
     fanStep = (fanStep + 1) % (sizeof(fanDutySteps) / sizeof(fanDutySteps[0]));
-    applyFanDuty();
+    if (fanStep == 0)
+    {
+      fanRate = (fanRate + 1) % (sizeof(fanRates) / sizeof(fanRates[0]));
+      applyFanRate();
+    }
+    else applyFanDuty();
   }
 }
 
@@ -117,11 +139,7 @@ void setupFanPWM()
   TCCR2B = 0;
   TCCR2A = 0;
   pinMode(FAN_PWM_PIN, OUTPUT);
-  TCNT2 = 0;
-  OCR2A = FAN_TOP;
-  applyFanDuty();
-  TCCR2A = _BV(COM2B1) | _BV(WGM20);
-  TCCR2B = _BV(WGM22) | _BV(CS22) | _BV(CS21);
+  applyFanRate();
   fanStepStart = millis();
 }
 
@@ -492,7 +510,7 @@ void writeTelemetry(Print &output)
   output.print(F(",\"fanTest\":true,\"fanDuty\":"));
   output.print(fanDutyPercent());
   output.print(F(",\"fanTargetHz\":"));
-  output.print(140);
+  output.print(fanRates[fanRate].hz);
   output.print(F(",\"pumpEnabled\":"));
   // Software permission only; the Nano cannot sense the upstream hardware interlock.
   output.print(fpdmMax > 0 && pressureSensorValid && !overpressureLatched &&
