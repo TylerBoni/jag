@@ -87,24 +87,20 @@ float pidPreviousMeasurement = 0.0;
 bool pidInitialized = false;
 
 byte fanTarget = 91;
-unsigned long lastFanStep = 0;
+bool fanPaused = false;
+unsigned long pauseStart = 0;
 byte fanInputLevel = HIGH;
 
 void updateFanCommand()
 {
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
-  // One percentage point per 50 ms, with no blocking or catch-up jumps.
-  const unsigned long now = millis();
-  if (fanPercent == fanTarget || now - lastFanStep < 50UL) return;
-  lastFanStep = now;
-  if (fanPercent < fanTarget) ++fanPercent;
-  else --fanPercent;
+  if (!fanPaused || millis() - pauseStart < 1000UL) return;
+  fanPercent = fanTarget;
   OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
-  if (fanPercent == fanTarget)
-  {
-    Serial.print(F("FAN "));
-    Serial.println(fanPercent);
-  }
+  TCCR2A |= _BV(COM2B1);
+  fanPaused = false;
+  Serial.print(F("FAN "));
+  Serial.println(fanPercent);
 }
 
 void setupFanPWM()
@@ -218,10 +214,18 @@ void handleSerialInput()
       if (!invalid && digits == 2 && value >= 10 && value <= 91)
       {
         fanTarget = value;
-        if (fanTarget == fanPercent)
+        if (!fanPaused && fanTarget == fanPercent)
         {
           Serial.print(F("FAN "));
           Serial.println(fanPercent);
+        }
+        else
+        {
+          // Disconnect OC2B; D3 low releases the 2N2222. Timer1 stays live.
+          PORTD &= ~_BV(PD3);
+          TCCR2A &= ~_BV(COM2B1);
+          fanPaused = true;
+          pauseStart = millis();
         }
       }
       else if (digits || invalid) Serial.println(F("Enter 10-91"));
@@ -488,7 +492,7 @@ void writeTelemetry(Print &output)
   output.print(F(",\"fanEnabled\":"));
   output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
   output.print(F(",\"fanManual\":true,\"fanDuty\":"));
-  output.print(fanPercent);
+  output.print(fanPaused ? 0 : fanPercent);
   output.print(F(",\"fanTargetHz\":"));
   output.print(140);
   output.print(F(",\"pumpEnabled\":"));
