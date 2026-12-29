@@ -193,38 +193,31 @@ float updatePID(
 
 void handleSerialInput()
 {
-  while (Serial.available() > 0)
+  // Test mode: only complete fan lines. No pump commands.
+  static byte digits = 0, value = 0;
+  static bool invalid = false;
+  for (byte budget = 16; budget && Serial.available(); --budget)
   {
-    // Dedicated fan byte 0x80 + percent, disjoint from ASCII pump commands.
-    const int raw = Serial.read();
-    if (raw >= 138 && raw <= 219)
+    int c = Serial.read();
+    if (c == '\r' || c == '\n')
     {
-      fanPercent = raw - 128;
-      OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
-      continue;
+      if (!invalid && digits == 2 && value >= 10 && value <= 91)
+      {
+        fanPercent = value;
+        OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
+        Serial.print(F("FAN "));
+        Serial.println(fanPercent);
+      }
+      else if (digits || invalid) Serial.println(F("Enter 10-91"));
+      digits = value = 0;
+      invalid = false;
     }
-    char command = raw;
-
-    if (command < '0' || command > '5')
+    else if (digits < 2 && c >= '0' && c <= '9')
     {
-      continue;
+      value = value * 10 + c - '0';
+      ++digits;
     }
-
-    fpdmMax = (command - '0') * 10.0;
-    resetPID();
-
-    if (fpdmMax == 0.0)
-    {
-      setFPDM(FPDM_OFF);
-    }
-    else if (currentDuty != FPDM_OFF && currentDuty > fpdmMax)
-    {
-      setFPDM(fpdmMax);
-    }
-
-    Serial.print(F("{\"type\":\"status\",\"fpdmMax\":"));
-    Serial.print(fpdmMax, 0);
-    Serial.println(F("}"));
+    else invalid = true;
   }
 }
 
@@ -535,7 +528,7 @@ void setup()
   Serial.println(
     F("{\"type\":\"status\",\"status\":\"ready\","
       "\"control\":\"auto\",\"targetPsi\":58.0,\"hardLimitPsi\":70.0,"
-      "\"fpdmMax\":50,\"fpdmCommand\":\"0-5\","
+      "\"fpdmMax\":50,\"fpdmCommand\":\"disabled\","
       "\"usbBaud\":115200,\"fanEnablePin\":2,\"fanPwmPin\":3}")
   );
 
