@@ -39,16 +39,9 @@ const byte FAN_ENABLE_LEVEL = LOW;
 // FAN TEST: D2 is telemetry only. D3 HIGH pulls the fan line LOW.
 // Timer2 phase-correct mode 5. Duty is D3 high time (white/blue LOW).
 static_assert(F_CPU == 16000000UL, "Sweep requires 16 MHz Nano");
-// Target Hz, rounded TOP, Timer2 CS bits (7=/1024, 6=/256, 5=/128).
-struct FanSetting { uint16_t hz; byte top; byte clockBits; };
-const FanSetting fanRates[] = {
-  {100,78,7}, {125,250,6}, {140,223,6}, {150,208,6},
-  {200,156,6}, {250,250,5}, {300,208,5}, {400,156,5}
-};
-byte fanRate = 0;
-const byte fanDutySteps[] = {10, 20, 30, 50, 70, 80, 90};
-byte fanStep = 0;
-unsigned long fanStepStart = 0;
+// Fixed comparison: 16 MHz / (2 * 256 * 223) = 140.13 Hz.
+constexpr byte FAN_TOP = 223;
+constexpr byte FAN_DUTY = 91; // D3 HIGH, collector LOW. Meter polarity unconfirmed.
 
 // Current Jaguar command assumptions
 const float FPDM_OFF = 75.0;
@@ -95,42 +88,9 @@ bool pidInitialized = false;
 
 byte fanInputLevel = HIGH;
 
-byte fanDutyPercent()
-{
-  return fanDutySteps[fanStep];
-}
-
-void applyFanDuty()
-{
-  OCR2B = (fanRates[fanRate].top * fanDutyPercent() + 50U) / 100U;
-}
-
-void applyFanRate()
-{
-  TCCR2B = 0;
-  TCCR2A = 0;
-  TCNT2 = 0;
-  OCR2A = fanRates[fanRate].top;
-  applyFanDuty();
-  TCCR2A = _BV(COM2B1) | _BV(WGM20);
-  TCCR2B = _BV(WGM22) | fanRates[fanRate].clockBits;
-}
-
 void updateFanCommand()
 {
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
-  const unsigned long now = millis();
-  if (now - fanStepStart >= 8000UL)
-  {
-    fanStepStart = now;
-    fanStep = (fanStep + 1) % (sizeof(fanDutySteps) / sizeof(fanDutySteps[0]));
-    if (fanStep == 0)
-    {
-      fanRate = (fanRate + 1) % (sizeof(fanRates) / sizeof(fanRates[0]));
-      applyFanRate();
-    }
-    else applyFanDuty();
-  }
 }
 
 void setupFanPWM()
@@ -139,8 +99,11 @@ void setupFanPWM()
   TCCR2B = 0;
   TCCR2A = 0;
   pinMode(FAN_PWM_PIN, OUTPUT);
-  applyFanRate();
-  fanStepStart = millis();
+  TCNT2 = 0;
+  OCR2A = FAN_TOP;
+  OCR2B = (FAN_TOP * FAN_DUTY + 50U) / 100U;
+  TCCR2A = _BV(COM2B1) | _BV(WGM20);
+  TCCR2B = _BV(WGM22) | _BV(CS22) | _BV(CS21);
 }
 
 // --------------------------------------------------
@@ -508,9 +471,9 @@ void writeTelemetry(Print &output)
   output.print(F(",\"fanEnabled\":"));
   output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
   output.print(F(",\"fanTest\":true,\"fanDuty\":"));
-  output.print(fanDutyPercent());
+  output.print(FAN_DUTY);
   output.print(F(",\"fanTargetHz\":"));
-  output.print(fanRates[fanRate].hz);
+  output.print(140);
   output.print(F(",\"pumpEnabled\":"));
   // Software permission only; the Nano cannot sense the upstream hardware interlock.
   output.print(fpdmMax > 0 && pressureSensorValid && !overpressureLatched &&
