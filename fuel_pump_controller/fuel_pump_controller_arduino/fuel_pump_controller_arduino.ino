@@ -41,10 +41,7 @@ const byte FAN_ENABLE_LEVEL = LOW;
 static_assert(F_CPU == 16000000UL, "Sweep requires 16 MHz Nano");
 // Fixed comparison: 16 MHz / (2 * 256 * 223) = 140.13 Hz.
 constexpr byte FAN_TOP = 223;
-// One pass per boot, starting and ending at the measured baseline.
-const byte fanSteps[] = {91,85,80,75,70,65,60,55,50,45,40,35,30,25,20,15,10,91};
-byte fanIndex = 0;
-unsigned long fanSince = 0;
+byte fanPercent = 91; // Manual D3 high time, collector LOW.
 
 // Current Jaguar command assumptions
 const float FPDM_OFF = 75.0;
@@ -94,13 +91,6 @@ byte fanInputLevel = HIGH;
 void updateFanCommand()
 {
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
-  const unsigned long now = millis();
-  if (fanIndex + 1 < sizeof(fanSteps) && now - fanSince >= 8000UL)
-  {
-    fanSince = now;
-    ++fanIndex;
-    OCR2B = (FAN_TOP * fanSteps[fanIndex] + 50U) / 100U;
-  }
 }
 
 void setupFanPWM()
@@ -111,8 +101,7 @@ void setupFanPWM()
   pinMode(FAN_PWM_PIN, OUTPUT);
   TCNT2 = 0;
   OCR2A = FAN_TOP;
-  fanSince = millis();
-  OCR2B = (FAN_TOP * fanSteps[fanIndex] + 50U) / 100U;
+  OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
   TCCR2A = _BV(COM2B1) | _BV(WGM20);
   TCCR2B = _BV(WGM22) | _BV(CS22) | _BV(CS21);
 }
@@ -206,7 +195,15 @@ void handleSerialInput()
 {
   while (Serial.available() > 0)
   {
-    char command = Serial.read();
+    // Dedicated fan byte 0x80 + percent, disjoint from ASCII pump commands.
+    const int raw = Serial.read();
+    if (raw >= 138 && raw <= 219)
+    {
+      fanPercent = raw - 128;
+      OCR2B = (FAN_TOP * fanPercent + 50U) / 100U;
+      continue;
+    }
+    char command = raw;
 
     if (command < '0' || command > '5')
     {
@@ -481,8 +478,8 @@ void writeTelemetry(Print &output)
   output.print(fanInputLevel == HIGH ? F("true") : F("false"));
   output.print(F(",\"fanEnabled\":"));
   output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
-  output.print(F(",\"fanTest\":true,\"fanDuty\":"));
-  output.print(fanSteps[fanIndex]);
+  output.print(F(",\"fanManual\":true,\"fanDuty\":"));
+  output.print(fanPercent);
   output.print(F(",\"fanTargetHz\":"));
   output.print(140);
   output.print(F(",\"pumpEnabled\":"));
