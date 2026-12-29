@@ -4,7 +4,7 @@
  *
  * A0 = Jaguar low-pressure fuel sensor
  * D2 = conditioned E38 fan request (active LOW by default)
- * D3 = Jaguar fan command via matched output driver (Timer2 / OC2B)
+ * D3 = Jaguar fan command via 1k to 2N2222 base, emitter grounded, collector to white/blue (Timer2 / OC2B)
  * D9 = Jaguar FPDM PWM command (Timer1 / OC1A)
  * The upstream hardware interlock controls fuel-pump power independently.
  *
@@ -36,16 +36,11 @@ const uint16_t FPDM_PWM_TOP = (F_CPU / (8UL * 150UL)) - 1;
 
 // Set HIGH for an active-high conditioned input with an external pull-down.
 const byte FAN_ENABLE_LEVEL = LOW;
-// Requested duty is the fraction of each cycle that D3 drives LOW.
-const byte FAN_PWM_ACTIVE_LEVEL = LOW;
-const byte FAN_NO_DEMAND_PERCENT = 9;
-const byte FAN_REQUEST_PERCENT = 90;
-// Phase-correct PWM: F_CPU / (2 * 256 * TOP). At 16 MHz, TOP 223 gives 140.13 Hz.
-constexpr unsigned long FAN_TIMER_DIVISOR = 2UL * 256UL * 140UL;
-constexpr unsigned long FAN_PWM_TOP = (F_CPU + FAN_TIMER_DIVISOR / 2) / FAN_TIMER_DIVISOR;
-static_assert(FAN_PWM_TOP >= 2 && FAN_PWM_TOP <= 255, "Fan PWM TOP must fit Timer2");
-static_assert(FAN_NO_DEMAND_PERCENT > 0 && FAN_NO_DEMAND_PERCENT < FAN_REQUEST_PERCENT &&
-              FAN_REQUEST_PERCENT < 100, "Fan duty settings must be ordered and inside 0-100%");
+// FAN TEST: D2 is telemetry only. D3 HIGH pulls the fan line LOW.
+// Timer2 CTC toggles OC2B once per match. 223 ticks per half-cycle at 16 MHz.
+constexpr unsigned long FAN_DIVISOR = 2UL * 256UL * 140UL;
+constexpr unsigned long FAN_HALF_TICKS = (F_CPU + FAN_DIVISOR / 2) / FAN_DIVISOR;
+static_assert(FAN_HALF_TICKS >= 2 && FAN_HALF_TICKS <= 256, "Timer2 range");
 
 // Current Jaguar command assumptions
 const float FPDM_OFF = 75.0;
@@ -94,29 +89,27 @@ byte fanInputLevel = HIGH;
 
 byte fanDutyPercent()
 {
-  return fanInputLevel == FAN_ENABLE_LEVEL ? FAN_REQUEST_PERCENT : FAN_NO_DEMAND_PERCENT;
+  return 50;
 }
 
 void updateFanCommand()
 {
   fanInputLevel = digitalRead(FAN_ENABLE_PIN);
-  OCR2B = (FAN_PWM_TOP * fanDutyPercent() + 50) / 100;
 }
 
 void setupFanPWM()
 {
   pinMode(FAN_ENABLE_PIN, FAN_ENABLE_LEVEL == LOW ? INPUT_PULLUP : INPUT);
 
-  // Load TOP and duty in normal mode before enabling buffered phase-correct PWM.
   TCCR2B = 0;
   TCCR2A = 0;
   TCNT2 = 0;
-  OCR2A = FAN_PWM_TOP;
+  OCR2A = FAN_HALF_TICKS - 1;
+  OCR2B = OCR2A;
   updateFanCommand();
   pinMode(FAN_PWM_PIN, OUTPUT);
-  const byte polarity = FAN_PWM_ACTIVE_LEVEL == LOW ? _BV(COM2B0) : 0;
-  TCCR2A = _BV(COM2B1) | polarity | _BV(WGM20);
-  TCCR2B = _BV(WGM22) | _BV(CS22) | _BV(CS21);
+  TCCR2A = _BV(COM2B0) | _BV(WGM21); // Toggle D3, CTC with OCR2A as TOP
+  TCCR2B = _BV(CS22) | _BV(CS21);    // Divide by 256
 }
 
 // --------------------------------------------------
@@ -483,7 +476,7 @@ void writeTelemetry(Print &output)
   output.print(fanInputLevel == HIGH ? F("true") : F("false"));
   output.print(F(",\"fanEnabled\":"));
   output.print(fanInputLevel == FAN_ENABLE_LEVEL ? F("true") : F("false"));
-  output.print(F(",\"fanDuty\":"));
+  output.print(F(",\"fanTest\":true,\"fanDuty\":"));
   output.print(fanDutyPercent());
   output.print(F(",\"pumpEnabled\":"));
   // Software permission only; the Nano cannot sense the upstream hardware interlock.
