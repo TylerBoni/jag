@@ -36,7 +36,7 @@ def run(port):
         print("Waiting for manual fan firmware. Ctrl-C to quit.")
     while True:
         try:
-            print("Hz 50-500, duty 10-91 (example 140 25) or q > ", end="", flush=True)
+            print("Hz 50-500, duty 1-99 (example 140 25) or q > ", end="", flush=True)
             while True:
                 readable, _, _ = select.select([sys.stdin, port], [], [])
                 if port in readable:
@@ -51,8 +51,8 @@ def run(port):
         if entry == "q":
             target = (140, 91)
         else:
-            match = re.fullmatch(r"([0-9]{2,3})\s+([0-9]{2})%?", entry)
-            if not match or not 50 <= int(match[1]) <= 500 or not 10 <= int(match[2]) <= 91:
+            match = re.fullmatch(r"([0-9]{2,3})\s+([0-9]{1,2})%?", entry)
+            if not match or not 50 <= int(match[1]) <= 500 or not 1 <= int(match[2]) <= 99:
                 print("Enter both Hz and duty, e.g. 140 25")
                 continue
             target = int(match[1]), int(match[2])
