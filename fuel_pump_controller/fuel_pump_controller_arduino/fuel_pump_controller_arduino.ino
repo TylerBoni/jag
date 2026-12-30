@@ -95,7 +95,7 @@ void updateFanCommand()
 
 void setFanHz(uint16_t hz, byte duty)
 {
-  if ((hz == fanHz && duty == fanPercent) || duty < 10 || duty > 91 || hz < 50 || hz > 500) return;
+  if ((hz == fanHz && duty == fanPercent) || duty < 1 || duty > 99 || hz < 50 || hz > 500) return;
   // Mode 5, smallest prescaler with rounded TOP <= 255.
   const byte cs = hz >= 490 ? 4 : hz >= 245 ? 5 : hz >= 123 ? 6 : 7;
   const uint16_t scale = cs == 4 ? 64 : cs == 5 ? 128 : cs == 6 ? 256 : 1024;
@@ -218,7 +218,7 @@ void handleSerialInput()
     int c = Serial.read();
     if (c == '\r' || c == '\n')
     {
-      if (!invalid && hz >= 50 && hz <= 500 && digits == 2 && value >= 10 && value <= 91)
+      if (!invalid && hz >= 50 && hz <= 500 && digits >= 1 && digits <= 2 && value >= 1 && value <= 99)
       {
         setFanHz(hz, (byte)value);
         Serial.print(F("PAIR "));
